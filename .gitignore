@@ -3,3 +3,6 @@ coverage/
 .pi/
 .sem/
 .DS_Store
+!.engram/
+.engram/*
+!.engram/config.json
