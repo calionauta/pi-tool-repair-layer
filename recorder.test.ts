@@ -185,6 +185,55 @@ describe("I/O", () => {
     expect(pruneOldSessions(10, "/tmp/nonexistent-dir-xyz")).toBe(0);
   });
 
+  it("pruneOldSessions does not throw when a file vanishes mid-scan", () => {
+    // Regression: this function runs uncaught at extension startup
+    // (`pruneOldSessions(50)`), so a throw here breaks extension load. A file
+    // disappearing between readdirSync and statSync is the normal case when two
+    // pi sessions (or two vitest workers) prune the same directory — reproduced
+    // with three concurrent OS processes on one dir: one THREW
+    // `ENOENT: stat 's0327.jsonl'` while another removed 350 files.
+    //
+    // The race must be CONCURRENT to be real: 40 rounds of two async pruners in
+    // one process never raced, and two sequential child processes never race
+    // either. So a child process deletes files in a tight loop while this
+    // process prunes the same directory, which is exactly the two-sessions
+    // situation.
+    const now = Date.now();
+    for (let i = 0; i < 300; i++) {
+      const fPath = path.join(testDir, `vanish-s${String(i).padStart(3, "0")}.jsonl`);
+      fs.writeFileSync(fPath, JSON.stringify(makeEvent({ sessionId: `vanish-s${i}` })) + "\n", "utf-8");
+      const mtime = new Date(now - (300 - i) * 1000);
+      fs.utimesSync(fPath, mtime, mtime);
+    }
+
+    const { spawn } = require("node:child_process") as typeof import("node:child_process");
+    const script = `
+      const fs = require("node:fs");
+      const dir = ${JSON.stringify(path.resolve(testDir))};
+      const end = Date.now() + 1500;
+      while (Date.now() < end) {
+        for (const f of fs.readdirSync(dir)) {
+          if (f.endsWith(".jsonl")) { try { fs.unlinkSync(dir + "/" + f); } catch {} }
+        }
+      }
+    `;
+    const child = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
+
+    let threw: unknown = null;
+    const until = Date.now() + 1200;
+    while (Date.now() < until) {
+      try {
+        pruneOldSessions(50, testDir);
+      } catch (e) {
+        threw = e;
+        break;
+      }
+    }
+    child.kill();
+
+    expect(threw && String((threw as any)?.code)).toBeFalsy();
+  });
+
   it("readSessionEvents skips malformed JSON lines gracefully", () => {
     const logPath = path.join(testDir, "corrupt-session.jsonl");
     const e1 = makeEvent({ sessionId: "corrupt-session", turnIndex: 1 });

@@ -60,14 +60,22 @@ describe("suggestAutoTimeout", () => {
     expect(suggestAutoTimeout("templ generate", undefined)).toBe(120);
     expect(suggestAutoTimeout("npm run deploy", undefined)).toBe(120);
   });
-  it("suggests 60s for pipe-only commands (not long-running)", () => {
-    expect(suggestAutoTimeout("cat huge-log.txt | head", undefined)).toBe(60);
-    expect(suggestAutoTimeout("grep -r foo src/ | head -20", undefined)).toBe(60);
-    expect(suggestAutoTimeout("find / -name '*.config' | head", undefined)).toBe(60);
+  it("does NOT lower an unbounded pipe command (pi's timeout is optional = unbounded)", () => {
+    // This used to expect 60. That was the bug: `timeout` is optional in pi's
+    // bash schema ("optional, no default timeout"), so omitting it means
+    // UNBOUNDED. Injecting 60 replaced an unbounded limit with a 60s ceiling and
+    // timed out a 150s corpus replay that passes when run unbounded. A pipe is
+    // not a cost signal: `npx tsx big.ts | tail -5` costs the same as
+    // `npx tsx big.ts`.
+    expect(suggestAutoTimeout("cat huge-log.txt | head", undefined)).toBeUndefined();
+    expect(suggestAutoTimeout("grep -r foo src/ | head -20", undefined)).toBeUndefined();
+    expect(suggestAutoTimeout("find / -name '*.config' | head", undefined)).toBeUndefined();
   });
-  it("suggests 60s for pipe-only commands with too-short timeout", () => {
-    expect(suggestAutoTimeout("find / -name '*.config' | head", 30)).toBe(60);
-    expect(suggestAutoTimeout("cat data.txt | sort", 10)).toBe(60);
+  it("does NOT invent a 60s cap for a pipe with an explicit short timeout either", () => {
+    // 30s stays 30s on a non-long-running pipe: raising it to 60 was also
+    // speculative. Only long-running commands get help.
+    expect(suggestAutoTimeout("find / -name '*.config' | head", 30)).toBeUndefined();
+    expect(suggestAutoTimeout("cat data.txt | sort", 10)).toBeUndefined();
   });
   it("falls through to normal timeout for long-running + pipe (test | tee)", () => {
     expect(suggestAutoTimeout("go test ./... | tee results.txt", undefined)).toBe(300);

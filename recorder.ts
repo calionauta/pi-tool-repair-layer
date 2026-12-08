@@ -213,14 +213,27 @@ export function pruneOldSessions(
   const dir = logDir ?? getRepairLogDir();
   if (!fs.existsSync(dir)) return 0;
 
-  const files = fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith(".jsonl"))
-    .map((f) => ({
-      name: f,
-      mtime: fs.statSync(path.join(dir, f)).mtimeMs,
-    }))
-    .sort((a, b) => b.mtime - a.mtime);
+  // The scan is best-effort per file, and MUST NOT throw.
+  //
+  // Why: this runs uncaught from the extension's startup (`pruneOldSessions(50)`),
+  // so a throw here breaks extension load. A file vanishing between readdirSync
+  // and statSync is not hypothetical — two pi sessions in the same repo, or two
+  // vitest workers, both prune the same directory, and the second statSync hits a
+  // file the first just deleted. Reproduced with three concurrent processes on one
+  // dir: one THREW `ENOENT: stat 's0327.jsonl'` while another removed 350 files.
+  //
+  // The delete loop below was already guarded; only the scan was not, so a
+  // concurrent prune crashed the loser of the race instead of the winner.
+  const files: Array<{ name: string; mtime: number }> = [];
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith(".jsonl")) continue;
+    try {
+      files.push({ name: f, mtime: fs.statSync(path.join(dir, f)).mtimeMs });
+    } catch {
+      // Removed underneath us by a concurrent pruner. Nothing to prune.
+    }
+  }
+  files.sort((a, b) => b.mtime - a.mtime);
 
   let removed = 0;
   for (const file of files.slice(keep)) {

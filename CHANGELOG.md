@@ -2,6 +2,53 @@
 
 All notable changes to `pi-tool-repair-layer` are documented in this file.
 
+## [0.17.3-alpha] - 2026-12-08
+
+Audit of whether the layer still earns its place, five months after the last
+commit. Two defects found and fixed; both were actively costing turns.
+
+### Fixed
+
+- **Auto-timeout lowered limits instead of raising them.** The pipe rule
+  (`| head`, `| tail`, `| grep`, `| sort`, ... on a non-long-running command)
+  injected `timeout_seconds: 60`. But `timeout` is **optional** in pi's bash
+  schema — it reads `Timeout in seconds (optional, no default timeout)` — so an
+  omitted timeout is UNBOUNDED, and injecting 60 replaced an unbounded limit with
+  a 60-second ceiling. Measured on this machine: the rule fired on **1,503 of
+  8,411** real bash commands (17.9%), and it timed out a 150s corpus replay that
+  passes when run unbounded. A pipe carries no runtime information —
+  `npx tsx big.ts | tail -5` costs exactly what `npx tsx big.ts` costs.
+
+  **Fix:** `suggestAutoTimeout` now only ever raises. Long-running with no
+  timeout → 300/120; long-running under a too-short limit → 120; everything else
+  → no change. Two tests asserting `60` were the bug written down, and are
+  replaced with tests pinning the invariant.
+
+- **`pruneOldSessions` threw on a concurrent prune, and it runs uncaught at
+  startup.** The delete loop was already `try`-guarded, but the `readdirSync` →
+  `statSync` scan was not: a file deleted between those two calls made
+  `statSync` throw `ENOENT`. That is the *normal* case when two pi sessions work
+  in one repo, or when two vitest workers load the extension — both prune the
+  same `.pi/repair-log`. Because pi calls `pruneOldSessions(50)` uncaught at
+  extension load, the loser of the race broke extension startup.
+
+  Measured with three concurrent OS processes on one directory:
+  `pid 40038: THREW ENOENT stat 's0327.jsonl'` while `pid 40039: removed 350`.
+  Against the fixed code, 142,815 prunes under concurrent deletion threw 0 times
+  (old code: 10 throws in 128,414).
+
+  **Fix:** the scan is per-file best-effort, so a vanished file is skipped
+  instead of thrown. `recorder.test.ts` gains a regression test that drives a
+  real concurrent deleter in a child process while pruning — verified to FAIL on
+  the old code and pass on the new.
+
+- **Side effect worth knowing:** running the test suite in a repo with ≥50
+  session logs deletes those logs, because `mod.default(pi)` runs
+  `pruneOldSessions(50)` against the cwd. The suite cannot see it because the
+  test dir is separate. Not changed here (it is the recorder's documented
+  behaviour), but a test run silently deleted 12 real session logs on this
+  machine while auditing.
+
 ## [0.17.2-alpha] - 2026-07-14
 
 ### Fixed
