@@ -2,12 +2,19 @@
 
 # 🔧 pi-tool-repair-layer
 
+> **ARCHIVED 2026-12-08 — no longer installed on any host.**
+>
+> Kept for reference. It was measured redundant against pi 1.8.0 and the models
+> now in use; see [Why archived](#why-archived) below before reinstalling.
+> The 0.17.3 fixes are real and the repo still builds, but there is nothing left
+> for it to repair.
+
 <br>
 
-![Status](https://img.shields.io/badge/Status-Active-brightgreen?style=for-the-badge)
+![Status](https://img.shields.io/badge/Status-Archived-lightgrey?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-559_passing-2ea043?style=for-the-badge)
+![Tests](https://img.shields.io/badge/Tests-610_passing-2ea043?style=for-the-badge)
 
 **Fix LLM tool-calling bugs transparently — no model changes, no retraining, no cache penalty.**
 
@@ -18,6 +25,50 @@
 <br>
 
 </div>
+
+## Why archived
+
+Measured on 2026-12-08 over **62,892 logged tool calls** (2026-05-28 → 2026-12-08)
+across a Mac and a server. Every repair was judged against pi 1.8.0's own
+schema, not against the log's own `wasRepaired` flag — which is where the
+apparent value disappears:
+
+| Verdict | Calls | Why |
+|---|---|---|
+| **Restricting** | 32,341 | `timeout: added` — pi's `timeout` is `Type.Optional` and documented "no default timeout", so an omitted timeout is UNBOUNDED. Adding one **lowered** the limit. The pipe rule fired on **1,503 of 8,411** real commands (17.9%). |
+| **No-op** | 607 | `offset: added` sets `offset=1`, and pi computes `startLine = offset ? max(0, offset-1) : 0`, so that is line 0 — *identical* to omitting it. `limit: added` sets `2000`, which is pi's `DEFAULT_MAX_LINES`. Neither changes the result. |
+| **Substantive** | 307 | Actually changes what the tool receives (null stripping, cursor stripping, JSON string → object, bare value → array). |
+
+Recent activity, test fixtures excluded:
+
+| Host | Calls | Substantive repairs |
+|---|---|---|
+| Mac, last 60 days | 19,465 | **1** (0.005%) |
+| Mac, since 2026-11-01 | 14,916 | **0** |
+| Server, since 2026-10-09 | 11,429 | **1** (0.009%) |
+| `deepseek-v4.1-flash`, Mac | 3,643 | **0** |
+| `deepseek-v4.1-flash`, server | 12,009 | 16 (7 of them the no-op `limit: added`) |
+
+Two further findings:
+
+- The only load-bearing repair was **null stripping**, because pi throws on
+  `timeout: null` (`Number.isFinite(null)` is false). Null-strips logged since
+  October: **0 on both machines**. Current models do not emit them.
+- Every session log was scanned for pi rejecting extra or null properties. No
+  real occurrence — the only hits were a debugging probe searching for them.
+
+The historical value was real but belongs to a different era: cheap free models
+(`deepseek-v4-flash-free` 2.57%, `MiniMax-M3` 3.41%, `hy3:free` 3.65% repair
+rates). On the models actually in use it repairs ~1 call in 19,000.
+
+**What replaced it:** `pi-context-decisions` does per-turn tool filtering, and
+pi 1.8.0 itself tolerates the shapes this layer used to fix. The two defects
+fixed in 0.17.3 (auto-timeout lowering limits, `pruneOldSessions` throwing when
+two sessions prune the same directory) were both introduced by this layer, not
+by the models.
+
+If you do reinstall it, pin `>=0.17.3-alpha` — earlier versions make piped bash
+commands *more* likely to time out.
 
 ---
 
